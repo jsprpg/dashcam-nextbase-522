@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La caméra expose une API HTTP en clair sur son propre réseau Wi-Fi local, et son adresse
+     est configurable : le trafic en clair est donc autorisé. Les échanges avec MEGA passent en HTTPS
+     (l'application demande des URL de transfert HTTPS) et le contenu y est de toute façon chiffré
+     de bout en bout. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
