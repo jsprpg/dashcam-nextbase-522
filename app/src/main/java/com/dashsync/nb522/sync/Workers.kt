@@ -19,7 +19,6 @@ import com.dashsync.nb522.App
 import com.dashsync.nb522.R
 import com.dashsync.nb522.camera.CameraNetwork
 import com.dashsync.nb522.camera.SdCardSource
-import com.dashsync.nb522.camera.WifiCameraSource
 import com.dashsync.nb522.container
 import com.dashsync.nb522.core.Format
 import com.dashsync.nb522.data.secure.SecureStore
@@ -70,7 +69,7 @@ class ImportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                 setProgress(workDataOf(WorkKeys.MESSAGE to "Connexion à la caméra…"))
                 val net = CameraNetwork(applicationContext)
                 lease = net.acquire(s.cameraSsid, c.secure.get(SecureStore.CAMERA_WIFI_PASSWORD))
-                WifiCameraSource.from(s, net.httpFor(c.http, lease.network))
+                net.resolveSource(s, net.httpFor(c.http, lease.network), lease.network) { url -> c.settings.update { it.copy(cameraUrl = url) } }
             }
             val result = c.importer.import(source, s.protectedOnly, isCamera = !fromSd) { name, i, total, done, size ->
                 val pct = if (size > 0) (done * 100 / size).toInt() else null

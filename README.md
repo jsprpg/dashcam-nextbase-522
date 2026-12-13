@@ -57,7 +57,18 @@ Sans `keystore.properties`, la release est signée avec la clé de debug. Cela c
 2. Dans **Réglages → Caméra**, deux possibilités :
    - **Laisser le SSID vide** : connectez le téléphone au Wi-Fi de la caméra depuis les paramètres Android, puis lancez l'import.
    - **Renseigner le SSID et le mot de passe** : l'application demande à Android de se connecter à ce réseau le temps de l'import, avec une confirmation système. Les données mobiles restent actives. Le mot de passe est chiffré par l'Android Keystore.
-3. Utilisez **Tester la connexion** pour vérifier que la caméra répond et voir combien de vidéos elle contient.
+3. Utilisez **Tester la connexion** pour vérifier que la caméra répond et voir combien de vidéos elle contient. Si la caméra ne répond pas à l'adresse configurée, l'application essaie automatiquement la passerelle du réseau Wi-Fi (l'adresse réelle de la caméra) et la mémorise.
+
+> Fermez l'application officielle MyNextbase Connect avant d'utiliser DashSync : la caméra n'accepte souvent qu'un seul téléphone à la fois.
+
+### Diagnostic de connexion
+
+**Réglages → Caméra → Diagnostic** analyse ce que la caméra expose réellement :
+
+- **Wi-Fi** : réseau, passerelle, ports ouverts (HTTP, RTSP, FTP, 7878…) et réponses aux requêtes connues. Si une liste de vidéos est reconnue, le bouton **Utiliser cette configuration** l'applique.
+- **Bluetooth** : appareils BLE proches, puis services et caractéristiques GATT des appareils nommés comme une Nextbase. C'est par ce canal que l'application officielle appaire la caméra.
+
+Le rapport peut être copié ou partagé pour adapter l'application à votre firmware. Il ne contient pas le mot de passe Wi-Fi saisi dans DashSync. Les valeurs Bluetooth lues peuvent en revanche contenir les identifiants Wi-Fi de la caméra.
 
 ### Protocole Wi-Fi : à vérifier sur votre caméra
 
