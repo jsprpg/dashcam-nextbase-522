@@ -53,7 +53,8 @@ Sans `keystore.properties`, la release est signée avec la clé de debug. Cela c
 
 ## Appairage avec la caméra
 
-1. Sur la 522GW, activez le Wi-Fi (menu ou bouton). La caméra crée son propre réseau.
+1. **Choisissez la caméra en Bluetooth** : **Réglages → Caméra (Bluetooth) → Choisir l'appareil**, puis sélectionnez votre Nextbase dans la liste. Les appareils qui ressemblent à une Nextbase sont en tête. Au début de chaque import, l'application se connecte d'abord à cet appareil en Bluetooth, comme l'application officielle, et garde la liaison pendant l'import. Si la caméra annonce le nom de son Wi-Fi en Bluetooth et qu'un mot de passe est enregistré, ce nom est utilisé automatiquement.
+   Sur la 522GW, activez si besoin le Wi-Fi depuis le menu de la caméra. La caméra crée son propre réseau.
 2. Dans **Réglages → Caméra**, deux possibilités :
    - **Laisser le SSID vide** : connectez le téléphone au Wi-Fi de la caméra depuis les paramètres Android, puis lancez l'import.
    - **Renseigner le SSID et le mot de passe** : l'application demande à Android de se connecter à ce réseau le temps de l'import, avec une confirmation système. Les données mobiles restent actives. Le mot de passe est chiffré par l'Android Keystore.

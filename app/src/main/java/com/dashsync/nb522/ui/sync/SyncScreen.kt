@@ -143,7 +143,10 @@ fun SyncScreen(onLogin: () -> Unit, vm: SyncViewModel = viewModel()) {
 
         SectionCard("1 · Récupérer depuis la caméra") {
             Text(
-                if (settings.cameraSsid.isBlank())
+                if (settings.btAddress.isNotBlank())
+                    "Connexion Bluetooth à « ${settings.btName} », puis au Wi-Fi de la caméra" +
+                        (if (settings.cameraSsid.isBlank()) " (le téléphone doit déjà y être connecté)." else " « ${settings.cameraSsid} ».")
+                else if (settings.cameraSsid.isBlank())
                     "Connectez le téléphone au Wi-Fi de la caméra (mode Wi-Fi activé sur la 522GW), puis lancez l'import. " +
                         "Vous pouvez aussi renseigner le nom du réseau dans Réglages pour une connexion automatique."
                 else "Le téléphone se connectera au Wi-Fi « ${settings.cameraSsid} » le temps de l'import.",
@@ -159,6 +162,7 @@ fun SyncScreen(onLogin: () -> Unit, vm: SyncViewModel = viewModel()) {
                             if (Build.VERSION.SDK_INT >= 33) {
                                 add(Manifest.permission.POST_NOTIFICATIONS); add(Manifest.permission.NEARBY_WIFI_DEVICES)
                             } else if (settings.cameraSsid.isNotBlank()) add(Manifest.permission.ACCESS_FINE_LOCATION)
+                            if (settings.btAddress.isNotBlank() && Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
                         }
                         if (perms.isEmpty()) vm.importCamera() else permissions.launch(perms.toTypedArray())
                     }) { Text("Importer (Wi-Fi)") }

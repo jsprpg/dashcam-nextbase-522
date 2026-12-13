@@ -1,14 +1,6 @@
 package com.dashsync.nb522.camera
 
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothGatt
-import android.bluetooth.BluetoothGattCallback
-import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothProfile
-import android.bluetooth.le.ScanCallback
-import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -21,15 +13,12 @@ import com.dashsync.nb522.data.settings.CameraProtocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetSocketAddress
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /** Configuration Wi-Fi trouvée automatiquement par le diagnostic. */
@@ -181,141 +170,44 @@ class CameraDiagnostics(private val context: Context, private val baseHttp: OkHt
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Recense les appareils Bluetooth proches et, pour ceux qui ressemblent à une Nextbase, liste les services GATT
-     * et lit les caractéristiques lisibles. C'est par ce canal que l'application officielle appaire la caméra.
+     * Recense les appareils Bluetooth proches puis se connecte à la caméra choisie dans Réglages (ou, à défaut, à
+     * un appareil nommé comme une Nextbase) : services GATT, valeurs lisibles et notifications reçues.
      */
     @SuppressLint("MissingPermission")
-    suspend fun runBluetooth(log: (String) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun runBluetooth(settings: AppSettings, log: (String) -> Unit) = withContext(Dispatchers.IO) {
         log("=== Diagnostic Bluetooth ===")
-        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-        if (adapter == null) { log("Pas de Bluetooth sur ce téléphone."); return@withContext }
-        if (!adapter.isEnabled) { log("Bluetooth désactivé : activez-le puis relancez."); return@withContext }
+        val bt = BluetoothCamera(context)
+        if (!bt.isEnabled) { log("Bluetooth désactivé ou absent : activez-le puis relancez."); return@withContext }
 
-        val bonded = runCatching { adapter.bondedDevices.toList() }.getOrDefault(emptyList())
-        log("Appareils appairés : " + bonded.joinToString { "${it.name} [${it.address}] type=${it.type}" }.ifEmpty { "aucun" })
-
-        val scanner = adapter.bluetoothLeScanner
-        if (scanner == null) { log("Scanner BLE indisponible."); return@withContext }
-        val found = LinkedHashMap<String, ScanResult>()
-        val cb = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) { synchronized(found) { found[result.device.address] = result } }
-            override fun onScanFailed(errorCode: Int) { log("Échec du scan BLE (code $errorCode)") }
-        }
-        log("Scan BLE pendant 12 s… (caméra allumée, à proximité)")
-        scanner.startScan(cb)
-        delay(12_000)
-        runCatching { scanner.stopScan(cb) }
-
-        val results = synchronized(found) { found.values.toList() }.sortedByDescending { it.rssi }
-        log("${results.size} appareil(s) BLE détecté(s) :")
-        results.forEach { r ->
-            val rec = r.scanRecord
-            val manuf = rec?.manufacturerSpecificData?.let { sd ->
-                (0 until sd.size()).joinToString { i -> "0x%04X=%s".format(sd.keyAt(i), hex(sd.valueAt(i))) }
-            }.orEmpty()
-            log("  ${rec?.deviceName ?: r.device.name ?: "(sans nom)"} [${r.device.address}] rssi=${r.rssi}" +
-                (rec?.serviceUuids?.takeIf { it.isNotEmpty() }?.let { " services=${it.joinToString()}" } ?: "") +
-                (if (manuf.isNotEmpty()) " fabricant=$manuf" else ""))
+        log("Scan des appareils pendant 10 s… (caméra allumée, à proximité)")
+        var devices = emptyList<BtDevice>()
+        withTimeoutOrNull(10_000) { bt.scan().collect { devices = it } }
+        log("${devices.size} appareil(s) :")
+        devices.forEach { d ->
+            log("  ${d.name ?: "(sans nom)"} [${d.address}]${if (d.bonded) " appairé" else ""}${d.rssi?.let { " rssi=$it" } ?: ""}")
         }
 
-        val targets = (results.map { it.device } + bonded)
-            .distinctBy { it.address }
-            .filter { d ->
-                val name = (results.firstOrNull { it.device.address == d.address }?.scanRecord?.deviceName ?: d.name).orEmpty()
-                NAME_HINTS.any { name.contains(it, ignoreCase = true) }
-            }
-            .take(2)
-        if (targets.isEmpty()) {
-            log("Aucun appareil nommé comme une Nextbase. Vérifiez que le Bluetooth de la caméra est actif " +
-                "(et qu'elle n'est pas déjà connectée à l'application officielle).")
+        val target = settings.btAddress.ifBlank { null }
+            ?: devices.firstOrNull { it.looksLikeCamera }?.address
+        if (target == null) {
+            log("Aucune caméra choisie (Réglages › Caméra Bluetooth) et aucun appareil nommé comme une Nextbase.")
             return@withContext
         }
-        targets.forEach { exploreGatt(it, log) }
-    }
-
-    private sealed interface GattEvent {
-        data class State(val status: Int, val state: Int) : GattEvent
-        data class Services(val status: Int) : GattEvent
-        data class Read(val uuid: UUID, val value: ByteArray?, val status: Int) : GattEvent
-    }
-
-    @SuppressLint("MissingPermission")
-    private suspend fun exploreGatt(device: BluetoothDevice, log: (String) -> Unit) {
         log("")
-        log("--- GATT ${device.name} [${device.address}] ---")
-        val events = Channel<GattEvent>(Channel.UNLIMITED)
-        val cb = object : BluetoothGattCallback() {
-            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                events.trySend(GattEvent.State(status, newState))
-            }
-            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                events.trySend(GattEvent.Services(status))
-            }
-            @Deprecated("API < 33")
-            @Suppress("DEPRECATION")
-            override fun onCharacteristicRead(gatt: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-                events.trySend(GattEvent.Read(c.uuid, c.value, status))
-            }
-            override fun onCharacteristicRead(gatt: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-                events.trySend(GattEvent.Read(c.uuid, value, status))
-            }
-        }
-        val gatt = device.connectGatt(context, false, cb, BluetoothDevice.TRANSPORT_LE)
-        try {
-            val connected = withTimeoutOrNull(20_000) {
+        log("--- Caméra ${settings.btName.ifBlank { target }} ---")
+        val wake = bt.wake(target, log) ?: return@withContext
+        wake.use {
+            log("Nom de Wi-Fi annoncé en Bluetooth : ${wake.ssidHint ?: "aucun"}")
+            log("Écoute des notifications pendant 10 s…")
+            withTimeoutOrNull(10_000) {
                 while (true) {
-                    val e = events.receive()
-                    if (e is GattEvent.State) {
-                        if (e.state == BluetoothProfile.STATE_CONNECTED) return@withTimeoutOrNull true
-                        if (e.state == BluetoothProfile.STATE_DISCONNECTED) return@withTimeoutOrNull false
-                    }
-                }
-                @Suppress("UNREACHABLE_CODE") false
-            } ?: false
-            if (!connected) { log("Connexion GATT impossible."); return }
-            gatt.discoverServices()
-            val ok = withTimeoutOrNull(15_000) {
-                while (true) { val e = events.receive(); if (e is GattEvent.Services) return@withTimeoutOrNull e.status == BluetoothGatt.GATT_SUCCESS }
-                @Suppress("UNREACHABLE_CODE") false
-            } ?: false
-            if (!ok) { log("Découverte des services échouée."); return }
-            for (service in gatt.services) {
-                log("Service ${service.uuid}")
-                for (c in service.characteristics) {
-                    val props = props(c.properties)
-                    var line = "  Caract. ${c.uuid} [$props]"
-                    if (c.properties and BluetoothGattCharacteristic.PROPERTY_READ != 0) {
-                        @Suppress("DEPRECATION")
-                        val started = gatt.readCharacteristic(c)
-                        val read = if (!started) null else withTimeoutOrNull(4_000) {
-                            while (true) { val e = events.receive(); if (e is GattEvent.Read && e.uuid == c.uuid) return@withTimeoutOrNull e }
-                            @Suppress("UNREACHABLE_CODE") null
-                        }
-                        line += when {
-                            read == null -> " lecture: sans réponse"
-                            read.status != BluetoothGatt.GATT_SUCCESS -> " lecture: statut ${read.status}"
-                            else -> " = ${hex(read.value)} \"${ascii(read.value)}\""
-                        }
-                    }
-                    log(line)
+                    val (uuid, value) = wake.client.notifications.receive()
+                    log("  Notif $uuid = ${hexOf(value)} \"${asciiOf(value)}\"")
                 }
             }
-        } finally {
-            runCatching { gatt.disconnect() }
-            runCatching { gatt.close() }
         }
+        log("Après cette connexion, vérifiez si un réseau Wi-Fi « Nextbase… » est apparu, puis relancez l'analyse Wi-Fi.")
     }
-
-    private fun props(p: Int) = buildList {
-        if (p and BluetoothGattCharacteristic.PROPERTY_READ != 0) add("read")
-        if (p and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) add("write")
-        if (p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) add("writeNoResp")
-        if (p and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) add("notify")
-        if (p and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) add("indicate")
-    }.joinToString("|")
-
-    private fun hex(b: ByteArray?) = b?.take(64)?.joinToString("") { "%02x".format(it) } ?: "-"
-    private fun ascii(b: ByteArray?) = b?.take(64)?.map { if (it in 0x20..0x7e) it.toInt().toChar() else '·' }?.joinToString("") ?: ""
 
     companion object {
         private val DEFAULT_HOSTS = listOf("192.168.1.254", "192.168.0.1", "192.168.1.1", "192.168.42.1", "192.72.1.1", "10.0.0.1", "192.168.169.1")
@@ -325,6 +217,5 @@ class CameraDiagnostics(private val context: Context, private val baseHttp: OkHt
             "/", "/?custom=1&cmd=3015", "/?custom=1&cmd=3012", "/?custom=1&cmd=3016",
             "/DCIM/", "/DCIM/Movie/", "/DCIM/MOVIE/", "/DCIM/Protected/", "/Movie/", "/NORMAL/", "/CARDV/MOVIE/",
         )
-        private val NAME_HINTS = listOf("nextbase", "nbdvr", "522", "NB-", "NB_")
     }
 }

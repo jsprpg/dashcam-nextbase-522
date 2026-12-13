@@ -75,7 +75,7 @@ class DiagnosticViewModel(app: Application) : AndroidViewModel(app) {
         detection.value = diag.runWifi(c.settings.current, c.secure.get(SecureStore.CAMERA_WIFI_PASSWORD), ::log)
     }
 
-    fun bluetooth() = start { diag.runBluetooth(::log) }
+    fun bluetooth() = start { diag.runBluetooth(c.settings.current, ::log) }
 
     fun apply() {
         val d = detection.value ?: return
@@ -115,7 +115,7 @@ fun DiagnosticScreen(onBack: () -> Unit, vm: DiagnosticViewModel = viewModel()) 
                     "1. Allumez la caméra et activez son Wi-Fi (menu de la caméra, ou via l'application officielle).\n" +
                         "2. Fermez l'application officielle : la caméra n'accepte souvent qu'un seul téléphone.\n" +
                         "3. Connectez ce téléphone au Wi-Fi de la caméra (ou renseignez son SSID et mot de passe dans Réglages).\n" +
-                        "4. Lancez « Analyser le Wi-Fi », puis « Analyser le Bluetooth ».\n" +
+                        "4. Choisissez la caméra dans Réglages › Caméra (Bluetooth), puis lancez « Analyser le Bluetooth » et « Analyser le Wi-Fi ».\n" +
                         "5. Si rien n'est détecté, partagez le rapport.",
                     style = MaterialTheme.typography.bodySmall,
                 )

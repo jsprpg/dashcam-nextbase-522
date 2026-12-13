@@ -17,6 +17,8 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.dashsync.nb522.App
 import com.dashsync.nb522.R
+import com.dashsync.nb522.camera.BluetoothCamera
+import com.dashsync.nb522.camera.BtWake
 import com.dashsync.nb522.camera.CameraNetwork
 import com.dashsync.nb522.camera.SdCardSource
 import com.dashsync.nb522.container
@@ -25,6 +27,7 @@ import com.dashsync.nb522.data.secure.SecureStore
 import com.dashsync.nb522.data.settings.SettingsRepository
 import com.dashsync.nb522.mega.MegaException
 import com.dashsync.nb522.mega.StorageFullException
+import kotlinx.coroutines.delay
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -62,13 +65,31 @@ class ImportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         runCatching { setForeground(getForegroundInfo()) }
 
         var lease: CameraNetwork.Lease? = null
+        var bt: BtWake? = null
         return try {
             val source = if (fromSd) {
                 SdCardSource(applicationContext, Uri.parse(inputData.getString(WorkKeys.TREE)))
             } else {
-                setProgress(workDataOf(WorkKeys.MESSAGE to "Connexion à la caméra…"))
+                // 1. Bluetooth : comme l'application officielle, on se connecte d'abord à la caméra choisie.
+                if (s.btAddress.isNotBlank()) {
+                    val btc = BluetoothCamera(applicationContext)
+                    if (btc.hasPermissions() && btc.isEnabled) {
+                        setProgress(workDataOf(WorkKeys.MESSAGE to "Connexion Bluetooth à ${s.btName.ifBlank { s.btAddress }}…"))
+                        bt = btc.wake(s.btAddress)
+                        if (bt != null) delay(3_000) // laisse à la caméra le temps d'activer son Wi-Fi
+                    }
+                }
+                // 2. Wi-Fi de la caméra.
+                setProgress(workDataOf(WorkKeys.MESSAGE to "Connexion au Wi-Fi de la caméra…"))
+                val password = c.secure.get(SecureStore.CAMERA_WIFI_PASSWORD)
+                var ssid = s.cameraSsid
+                val hint = bt?.ssidHint
+                if (ssid.isBlank() && hint != null && !password.isNullOrEmpty()) {
+                    ssid = hint
+                    c.settings.update { it.copy(cameraSsid = hint) }
+                }
                 val net = CameraNetwork(applicationContext)
-                lease = net.acquire(s.cameraSsid, c.secure.get(SecureStore.CAMERA_WIFI_PASSWORD))
+                lease = net.acquire(ssid, password)
                 net.resolveSource(s, net.httpFor(c.http, lease.network), lease.network) { url -> c.settings.update { it.copy(cameraUrl = url) } }
             }
             val result = c.importer.import(source, s.protectedOnly, isCamera = !fromSd) { name, i, total, done, size ->
@@ -84,6 +105,7 @@ class ImportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             Result.failure(workDataOf(WorkKeys.MESSAGE to (e.message ?: e.javaClass.simpleName)))
         } finally {
             lease?.close()
+            bt?.close()
         }
     }
 

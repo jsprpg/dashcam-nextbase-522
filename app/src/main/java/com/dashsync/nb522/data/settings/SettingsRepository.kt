@@ -18,6 +18,9 @@ data class AppSettings(
     val cameraFolders: String = "/DCIM/",
     val cameraSsid: String = "",
     val protectedOnly: Boolean = false,
+    /** Caméra choisie dans la liste Bluetooth (adresse MAC + nom affiché). */
+    val btAddress: String = "",
+    val btName: String = "",
     // Trajets
     val clipLengthSec: Int = 60,
     val tripGapMin: Int = 5,
@@ -52,6 +55,8 @@ class SettingsRepository(context: Context) {
             cameraFolders = prefs.getString("cameraFolders", d.cameraFolders)!!,
             cameraSsid = prefs.getString("cameraSsid", d.cameraSsid)!!,
             protectedOnly = prefs.getBoolean("protectedOnly", d.protectedOnly),
+            btAddress = prefs.getString("btAddress", d.btAddress)!!,
+            btName = prefs.getString("btName", d.btName)!!,
             clipLengthSec = prefs.getInt("clipLengthSec", d.clipLengthSec),
             tripGapMin = prefs.getInt("tripGapMin", d.tripGapMin),
             megaFolder = prefs.getString("megaFolder", d.megaFolder)!!,
@@ -72,6 +77,8 @@ class SettingsRepository(context: Context) {
             .putString("cameraFolders", s.cameraFolders)
             .putString("cameraSsid", s.cameraSsid)
             .putBoolean("protectedOnly", s.protectedOnly)
+            .putString("btAddress", s.btAddress)
+            .putString("btName", s.btName)
             .putInt("clipLengthSec", s.clipLengthSec)
             .putInt("tripGapMin", s.tripGapMin)
             .putString("megaFolder", s.megaFolder)

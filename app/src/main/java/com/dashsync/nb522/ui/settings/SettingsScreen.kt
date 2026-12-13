@@ -89,6 +89,8 @@ fun SettingsScreen(onLogin: () -> Unit, onDiagnostic: () -> Unit, vm: SettingsVi
     ) {
         Text("Réglages", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
 
+        BluetoothCameraSection()
+
         SectionCard("Compte MEGA") {
             if (account == null) {
                 Text("Non connecté", style = MaterialTheme.typography.bodyMedium)
