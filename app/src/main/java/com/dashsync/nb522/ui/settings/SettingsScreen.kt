@@ -148,6 +148,7 @@ fun SettingsScreen(onLogin: () -> Unit, onDiagnostic: () -> Unit, vm: SettingsVi
                 value = s.cameraSsid, onValueChange = { v -> vm.update { it.copy(cameraSsid = v) } },
                 label = { Text("Nom du Wi-Fi de la caméra (SSID, facultatif)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
+            WifiPickerButton { ssid -> vm.update { it.copy(cameraSsid = ssid) } }
             OutlinedTextField(
                 value = wifiPwd, onValueChange = { wifiPwd = it; vm.setWifiPassword(it) },
                 label = { Text("Mot de passe Wi-Fi de la caméra") }, singleLine = true,

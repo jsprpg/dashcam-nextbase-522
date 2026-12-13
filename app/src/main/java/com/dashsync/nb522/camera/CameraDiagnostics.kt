@@ -41,10 +41,24 @@ class CameraDiagnostics(private val context: Context, private val baseHttp: OkHt
         withContext(Dispatchers.IO) {
             log("=== Diagnostic Wi-Fi (${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}) ===")
             log("SSID connecté : ${currentSsid()}")
+            val scanner = WifiScanner(context)
+            val state = scanner.networkReport()
+            if (state.vpnActive) log("!!! ${WifiScanner.VPN_WARNING}")
+            if (state.wifiHasInternet && settings.cameraSsid.isBlank()) log("!!! ${WifiScanner.HOME_WIFI_WARNING}")
             @Suppress("DEPRECATION")
-            val wifis = cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+            val wifis = cm.allNetworks.filter {
+                val c = cm.getNetworkCapabilities(it)
+                c?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            }
             if (wifis.isEmpty()) log("Aucun réseau Wi-Fi actif sur le téléphone.")
             wifis.forEach { describe(it, log) }
+
+            log("")
+            log("Réseaux Wi-Fi visibles :")
+            val aps = runCatching { scanner.scan() }.getOrDefault(emptyList())
+            if (aps.isEmpty()) log("  aucun (autorisation « Appareils à proximité » ou localisation requise)")
+            aps.take(15).forEach { log("  ${if (it.looksLikeCamera) ">> " else ""}${it.ssid} (${it.level} dBm${if (it.secured) ", protégé" else ", ouvert"})") }
+            if (aps.none { it.looksLikeCamera }) log("  Aucun Wi-Fi « Nextbase… » visible : le Wi-Fi de la caméra n'est pas allumé.")
 
             val camNet = CameraNetwork(context)
             log("")
@@ -79,7 +93,10 @@ class CameraDiagnostics(private val context: Context, private val baseHttp: OkHt
                     }
                     log("")
                     log("[$host] ports ouverts : ${if (open.isEmpty()) "aucun" else open.joinToString()}")
-                    if (open.isEmpty()) continue
+                    if (open.isEmpty()) {
+                        tcpError(net, host)?.let { log("  (erreur de connexion : $it)") }
+                        continue
+                    }
                     for (port in open.filter { it in HTTP_PORTS }) {
                         val base = if (port == 80) "http://$host" else "http://$host:$port"
                         probeHttp(http, base, log)?.let { if (detection == null) detection = it }
@@ -118,6 +135,12 @@ class CameraDiagnostics(private val context: Context, private val baseHttp: OkHt
     private fun tcpOpen(net: Network, host: String, port: Int): Boolean = runCatching {
         net.socketFactory.createSocket().use { it.connect(InetSocketAddress(host, port), 1200); true }
     }.getOrDefault(false)
+
+    /** Erreur détaillée d'une connexion au port 80 (ex. « Operation not permitted » quand un VPN bloque). */
+    private fun tcpError(net: Network, host: String): String? = runCatching {
+        net.socketFactory.createSocket().use { it.connect(InetSocketAddress(host, 80), 1200) }
+        null
+    }.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
 
     private fun probeHttp(http: OkHttpClient, base: String, log: (String) -> Unit): CameraDetection? {
         var detection: CameraDetection? = null
@@ -195,6 +218,10 @@ class CameraDiagnostics(private val context: Context, private val baseHttp: OkHt
         }
         log("")
         log("--- Caméra ${settings.btName.ifBlank { target }} ---")
+        if (devices.none { it.address == target && it.rssi != null }) {
+            log("Note : la caméra n'émet pas d'annonce Bluetooth (non vue pendant le scan). C'est normal si elle est déjà " +
+                "connectée (application officielle) ; sinon elle est éteinte ou en veille.")
+        }
         val wake = bt.wake(target, log) ?: return@withContext
         wake.use {
             log("Nom de Wi-Fi annoncé en Bluetooth : ${wake.ssidHint ?: "aucun"}")

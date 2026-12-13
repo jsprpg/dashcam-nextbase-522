@@ -100,8 +100,35 @@ class BluetoothCamera(private val context: Context) {
         val a = adapter ?: return null.also { log("Pas de Bluetooth sur ce téléphone.") }
         if (!a.isEnabled) return null.also { log("Bluetooth désactivé.") }
         val device = runCatching { a.getRemoteDevice(address) }.getOrNull() ?: return null.also { log("Adresse Bluetooth invalide.") }
-        log("Connexion Bluetooth à ${device.name ?: address}…")
-        val client = GattClient.connect(context, device) ?: return null.also { log("Caméra Bluetooth injoignable (éteinte, hors de portée ou déjà connectée à un autre téléphone).") }
+        val type = when (device.type) {
+            BluetoothDevice.DEVICE_TYPE_LE -> "BLE"; BluetoothDevice.DEVICE_TYPE_CLASSIC -> "classique"
+            BluetoothDevice.DEVICE_TYPE_DUAL -> "double (classique + BLE)"; else -> "inconnu"
+        }
+        val bond = when (device.bondState) { BluetoothDevice.BOND_BONDED -> "appairé"; BluetoothDevice.BOND_BONDING -> "appairage en cours"; else -> "non appairé" }
+        log("Connexion Bluetooth à ${device.name ?: address} (type $type, $bond)…")
+        // Si l'application officielle est déjà connectée à la caméra depuis ce téléphone, Android partage la même
+        // liaison Bluetooth entre les deux applications : les deux restent connectées en même temps.
+        val alreadyLinked = runCatching {
+            context.getSystemService(BluetoothManager::class.java).getConnectedDevices(BluetoothProfile.GATT).any { it.address == device.address }
+        }.getOrDefault(false)
+        if (alreadyLinked) log("  Caméra déjà connectée à ce téléphone (application officielle ?) : liaison partagée.")
+        var client: GattClient? = null
+        val attempts = listOf(
+            Triple(BluetoothDevice.TRANSPORT_LE, false, "BLE"),
+            Triple(BluetoothDevice.TRANSPORT_AUTO, false, "auto"),
+            Triple(BluetoothDevice.TRANSPORT_LE, true, "attente de la caméra"),
+        )
+        for ((transport, auto, label) in attempts) {
+            client = GattClient.connect(context, device, timeoutMs = if (auto) 30_000 else 20_000, transport = transport, autoConnect = auto) { status ->
+                log("  tentative $label : échec (statut GATT $status${gattStatusHint(status)})")
+            }
+            if (client != null) break
+        }
+        if (client == null) {
+            log("Caméra Bluetooth injoignable : vérifiez qu'elle est allumée et à proximité. Si elle est connectée à un autre " +
+                "téléphone, déconnectez-la de celui-ci (l'application officielle sur CE téléphone peut, elle, rester connectée).")
+            return null
+        }
         val services = client.discover()
         if (services == null) {
             log("Découverte des services Bluetooth échouée.")
@@ -131,6 +158,14 @@ class BluetoothCamera(private val context: Context) {
             }
         }
         return BtWake(client, values)
+    }
+
+    private fun gattStatusHint(status: Int) = when (status) {
+        -1 -> " : délai dépassé, la caméra ne répond pas"
+        8 -> " : délai de liaison dépassé"
+        19 -> " : déconnecté par la caméra"
+        133 -> " : erreur générique Android, caméra hors de portée ou occupée"
+        else -> ""
     }
 
     private fun props(p: Int) = buildList {
@@ -204,7 +239,14 @@ class GattClient private constructor(
     companion object {
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-        suspend fun connect(context: Context, device: BluetoothDevice, timeoutMs: Long = 20_000): GattClient? {
+        suspend fun connect(
+            context: Context,
+            device: BluetoothDevice,
+            timeoutMs: Long = 20_000,
+            transport: Int = BluetoothDevice.TRANSPORT_LE,
+            autoConnect: Boolean = false,
+            onFailure: (status: Int) -> Unit = {},
+        ): GattClient? {
             val events = Channel<Event>(Channel.UNLIMITED)
             val notes = Channel<Pair<UUID, ByteArray>>(Channel.UNLIMITED)
             val cb = object : BluetoothGattCallback() {
@@ -234,12 +276,13 @@ class GattClient private constructor(
                     notes.trySend(c.uuid to value)
                 }
             }
-            val gatt = device.connectGatt(context, false, cb, BluetoothDevice.TRANSPORT_LE) ?: return null
+            val gatt = device.connectGatt(context, autoConnect, cb, transport) ?: return null.also { onFailure(-2) }
             val client = GattClient(gatt, events, notes)
             val state = client.await(Event.State::class.java, timeoutMs) {
                 it.state == BluetoothProfile.STATE_CONNECTED || it.state == BluetoothProfile.STATE_DISCONNECTED
             }
             if (state?.state != BluetoothProfile.STATE_CONNECTED) {
+                onFailure(state?.status ?: -1)
                 client.close()
                 return null
             }

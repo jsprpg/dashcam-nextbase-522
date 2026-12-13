@@ -113,7 +113,7 @@ fun DiagnosticScreen(onBack: () -> Unit, vm: DiagnosticViewModel = viewModel()) 
             SectionCard("Mode d'emploi") {
                 Text(
                     "1. Allumez la caméra et activez son Wi-Fi (menu de la caméra, ou via l'application officielle).\n" +
-                        "2. Fermez l'application officielle : la caméra n'accepte souvent qu'un seul téléphone.\n" +
+                        "2. L'application officielle peut rester connectée sur ce téléphone (liaison Bluetooth partagée). Désactivez tout VPN.\n" +
                         "3. Connectez ce téléphone au Wi-Fi de la caméra (ou renseignez son SSID et mot de passe dans Réglages).\n" +
                         "4. Choisissez la caméra dans Réglages › Caméra (Bluetooth), puis lancez « Analyser le Bluetooth » et « Analyser le Wi-Fi ».\n" +
                         "5. Si rien n'est détecté, partagez le rapport.",

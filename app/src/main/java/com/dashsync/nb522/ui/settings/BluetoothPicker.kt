@@ -26,6 +26,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +41,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dashsync.nb522.camera.BluetoothCamera
 import com.dashsync.nb522.camera.BtDevice
+import com.dashsync.nb522.camera.WifiAp
+import com.dashsync.nb522.camera.WifiScanner
 import com.dashsync.nb522.container
 import com.dashsync.nb522.ui.SectionCard
 import com.dashsync.nb522.ui.theme.Signal
@@ -127,7 +133,7 @@ fun BluetoothCameraSection(vm: BluetoothPickerViewModel = viewModel()) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Caméra allumée, à proximité. Fermez l'application officielle si elle est connectée.",
+                        "Caméra allumée, à proximité. Une caméra déjà connectée à l'application officielle apparaît comme « appairé ».",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -158,6 +164,70 @@ fun BluetoothCameraSection(vm: BluetoothPickerViewModel = viewModel()) {
                 }
             },
             confirmButton = { TextButton(onClick = vm::stop) { Text("Annuler") } },
+        )
+    }
+}
+
+/** Bouton « Choisir le réseau » : liste des Wi-Fi visibles, ceux de la caméra en tête. */
+@Composable
+fun WifiPickerButton(onPick: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var aps by remember { mutableStateOf<List<WifiAp>?>(null) }
+    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        open = true
+        aps = null
+        scope.launch { aps = WifiScanner(ctx).scan() }
+    }
+    OutlinedButton(onClick = {
+        perms.launch(
+            if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+            else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        )
+    }) { Text("Choisir le réseau Wi-Fi") }
+
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Wi-Fi de la caméra") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Allumez le Wi-Fi de la caméra. Son réseau s'appelle généralement « Nextbase… ».",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val list = aps
+                    if (list == null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("Recherche des réseaux…")
+                    } else if (list.isEmpty()) {
+                        Text("Aucun réseau trouvé. Vérifiez que la localisation du téléphone est activée.")
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                            items(list, key = { it.ssid }) { ap ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { onPick(ap.ssid); open = false }.padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            ap.ssid,
+                                            fontWeight = if (ap.looksLikeCamera) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (ap.looksLikeCamera) Signal else MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text("${ap.level} dBm${if (ap.secured) " · protégé" else " · ouvert"}",
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (ap.looksLikeCamera) Text("Nextbase ?", style = MaterialTheme.typography.labelSmall, color = Signal)
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Annuler") } },
         )
     }
 }

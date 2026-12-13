@@ -24,8 +24,8 @@ android {
         applicationId = "com.dashsync.nb522"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         // Clé d'application MEGA optionnelle (placeholder) : mega.appKey dans local.properties.
         buildConfigField("String", "MEGA_APP_KEY", "\"${localProps.getProperty("mega.appKey", "")}\"")

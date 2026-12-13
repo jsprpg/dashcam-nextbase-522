@@ -182,7 +182,8 @@ class CameraNetwork(private val context: Context) {
             // Pas de SSID configuré : on utilise le Wi-Fi auquel le téléphone est déjà connecté.
             @Suppress("DEPRECATION")
             val wifi = cm.allNetworks.firstOrNull { n ->
-                cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                val c = cm.getNetworkCapabilities(n)
+                c?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             }
             return Lease(wifi) {}
         }
@@ -267,11 +268,13 @@ class CameraNetwork(private val context: Context) {
                 return candidate
             }
         }
-        throw IOException(
-            "Caméra injoignable (${firstError.message}). Vérifiez que le téléphone est connecté au Wi-Fi de la caméra, " +
-                "puis lancez Réglages › Diagnostic de connexion.",
-            firstError,
-        )
+        val state = WifiScanner(context).networkReport()
+        val hint = when {
+            state.vpnActive -> WifiScanner.VPN_WARNING
+            state.wifiHasInternet && settings.cameraSsid.isBlank() -> WifiScanner.HOME_WIFI_WARNING
+            else -> "Vérifiez que le téléphone est connecté au Wi-Fi de la caméra, puis lancez Réglages › Diagnostic."
+        }
+        throw IOException("Caméra injoignable (${firstError.message}). $hint", firstError)
     }
 }
 
