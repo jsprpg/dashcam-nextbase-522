@@ -79,6 +79,19 @@ class WifiCameraSource(
 
     private fun listNovatek(): List<SourceFile> {
         val xml = get("$baseUrl/?custom=1&cmd=3015")
+        val head = xml.trimStart().take(200).lowercase()
+        if (head.startsWith("<!doctype html") || head.startsWith("<html") || "<head" in head) {
+            throw IOException("$baseUrl a renvoyé une page web au lieu de la liste des vidéos : ce n'est pas la caméra " +
+                "(probablement votre box Internet).")
+        }
+        return try {
+            parseNovatek(xml)
+        } catch (e: org.xmlpull.v1.XmlPullParserException) {
+            throw IOException("Réponse de $baseUrl illisible : ce n'est pas une liste de vidéos de caméra.", e)
+        }
+    }
+
+    private fun parseNovatek(xml: String): List<SourceFile> {
         val parser = Xml.newPullParser().apply { setInput(xml.reader()) }
         val out = mutableListOf<SourceFile>()
         var fields = mutableMapOf<String, String>()
@@ -256,7 +269,8 @@ class CameraNetwork(private val context: Context) {
         val firstError = try {
             configured.list()
             return configured
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             e
         }
         val configuredHost = runCatching { Uri.parse(settings.cameraUrl).host }.getOrNull()

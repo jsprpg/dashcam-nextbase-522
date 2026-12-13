@@ -21,6 +21,7 @@ import com.dashsync.nb522.camera.BluetoothCamera
 import com.dashsync.nb522.camera.BtWake
 import com.dashsync.nb522.camera.CameraNetwork
 import com.dashsync.nb522.camera.SdCardSource
+import com.dashsync.nb522.camera.WifiScanner
 import com.dashsync.nb522.container
 import com.dashsync.nb522.core.Format
 import com.dashsync.nb522.data.secure.SecureStore
@@ -80,6 +81,14 @@ class ImportWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
                     }
                 }
                 // 2. Wi-Fi de la caméra.
+                val netState = WifiScanner(applicationContext).networkReport()
+                if (netState.vpnActive) throw IOException(WifiScanner.VPN_WARNING)
+                if (s.cameraSsid.isBlank() && netState.wifiHasInternet) {
+                    throw IOException(
+                        "Le téléphone est connecté au Wi-Fi de votre box, pas à celui de la caméra. Connectez-vous au Wi-Fi " +
+                            "« Nextbase… » de la caméra, ou choisissez-le dans Réglages › Caméra (Wi-Fi) › Choisir le réseau Wi-Fi."
+                    )
+                }
                 setProgress(workDataOf(WorkKeys.MESSAGE to "Connexion au Wi-Fi de la caméra…"))
                 val password = c.secure.get(SecureStore.CAMERA_WIFI_PASSWORD)
                 var ssid = s.cameraSsid
