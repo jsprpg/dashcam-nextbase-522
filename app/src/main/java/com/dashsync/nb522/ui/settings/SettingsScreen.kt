@@ -34,7 +34,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dashsync.nb522.camera.CameraNetwork
-import com.dashsync.nb522.camera.WifiCameraSource
 import com.dashsync.nb522.container
 import com.dashsync.nb522.data.secure.SecureStore
 import com.dashsync.nb522.data.settings.AppSettings
@@ -67,7 +66,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             val net = CameraNetwork(getApplication())
             testResult.value = runCatching {
                 net.acquire(s.cameraSsid, wifiPassword()).use { lease ->
-                    val files = WifiCameraSource.from(s, net.httpFor(c.http, lease.network)).list()
+                    val files = net.resolveSource(s, net.httpFor(c.http, lease.network), lease.network) { url -> c.settings.update { it.copy(cameraUrl = url) } }.list()
                     "Caméra joignable : ${files.size} vidéo(s) trouvée(s) (${files.count { it.isProtected }} protégée(s))"
                 }
             }.getOrElse { "Échec : ${it.message}" }
@@ -78,7 +77,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 @Composable
-fun SettingsScreen(onLogin: () -> Unit, vm: SettingsViewModel = viewModel()) {
+fun SettingsScreen(onLogin: () -> Unit, onDiagnostic: () -> Unit, vm: SettingsViewModel = viewModel()) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val account by vm.account.collectAsStateWithLifecycle()
     val test by vm.testResult.collectAsStateWithLifecycle()
@@ -89,6 +88,8 @@ fun SettingsScreen(onLogin: () -> Unit, vm: SettingsViewModel = viewModel()) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text("Réglages", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+
+        BluetoothCameraSection()
 
         SectionCard("Compte MEGA") {
             if (account == null) {
@@ -147,6 +148,7 @@ fun SettingsScreen(onLogin: () -> Unit, vm: SettingsViewModel = viewModel()) {
                 value = s.cameraSsid, onValueChange = { v -> vm.update { it.copy(cameraSsid = v) } },
                 label = { Text("Nom du Wi-Fi de la caméra (SSID, facultatif)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
+            WifiPickerButton { ssid -> vm.update { it.copy(cameraSsid = ssid) } }
             OutlinedTextField(
                 value = wifiPwd, onValueChange = { wifiPwd = it; vm.setWifiPassword(it) },
                 label = { Text("Mot de passe Wi-Fi de la caméra") }, singleLine = true,
@@ -173,7 +175,10 @@ fun SettingsScreen(onLogin: () -> Unit, vm: SettingsViewModel = viewModel()) {
                 )
             }
             SwitchRow("Importer uniquement les clips protégés", s.protectedOnly) { v -> vm.update { it.copy(protectedOnly = v) } }
-            OutlinedButton(onClick = vm::testCamera) { Text("Tester la connexion") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = vm::testCamera) { Text("Tester la connexion") }
+                Button(onClick = onDiagnostic) { Text("Diagnostic") }
+            }
             test?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
 

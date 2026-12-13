@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.Uri
 import android.net.wifi.WifiNetworkSpecifier
+import android.os.Build
 import android.util.Xml
 import androidx.documentfile.provider.DocumentFile
 import com.dashsync.nb522.core.FileNameParser
@@ -22,6 +23,7 @@ import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import java.io.IOException
 import java.io.InputStream
+import java.net.Inet4Address
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -77,6 +79,19 @@ class WifiCameraSource(
 
     private fun listNovatek(): List<SourceFile> {
         val xml = get("$baseUrl/?custom=1&cmd=3015")
+        val head = xml.trimStart().take(200).lowercase()
+        if (head.startsWith("<!doctype html") || head.startsWith("<html") || "<head" in head) {
+            throw IOException("$baseUrl a renvoyé une page web au lieu de la liste des vidéos : ce n'est pas la caméra " +
+                "(probablement votre box Internet).")
+        }
+        return try {
+            parseNovatek(xml)
+        } catch (e: org.xmlpull.v1.XmlPullParserException) {
+            throw IOException("Réponse de $baseUrl illisible : ce n'est pas une liste de vidéos de caméra.", e)
+        }
+    }
+
+    private fun parseNovatek(xml: String): List<SourceFile> {
         val parser = Xml.newPullParser().apply { setInput(xml.reader()) }
         val out = mutableListOf<SourceFile>()
         var fields = mutableMapOf<String, String>()
@@ -180,7 +195,8 @@ class CameraNetwork(private val context: Context) {
             // Pas de SSID configuré : on utilise le Wi-Fi auquel le téléphone est déjà connecté.
             @Suppress("DEPRECATION")
             val wifi = cm.allNetworks.firstOrNull { n ->
-                cm.getNetworkCapabilities(n)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                val c = cm.getNetworkCapabilities(n)
+                c?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
             }
             return Lease(wifi) {}
         }
@@ -227,6 +243,52 @@ class CameraNetwork(private val context: Context) {
             b.dns(object : Dns { override fun lookup(hostname: String) = network.getAllByName(hostname).toList() })
         }
         return b.build()
+    }
+
+    /** Adresses probables de la caméra : passerelle et serveur DHCP du réseau Wi-Fi (c'est la caméra qui les fournit). */
+    fun gateways(network: Network?): List<String> {
+        if (network == null) return emptyList()
+        val lp = context.getSystemService(ConnectivityManager::class.java).getLinkProperties(network) ?: return emptyList()
+        val out = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 30) lp.dhcpServerAddress?.hostAddress?.let(out::add)
+        lp.routes.filter { it.hasGateway() && it.gateway is Inet4Address }.mapNotNull { it.gateway?.hostAddress }.forEach(out::add)
+        return out.filter { it != "0.0.0.0" }.distinct()
+    }
+
+    /**
+     * Source Wi-Fi prête à l'emploi : essaie l'adresse configurée puis, si la caméra n'y répond pas, la passerelle
+     * du réseau Wi-Fi (adresse réelle de la caméra). L'adresse qui fonctionne est mémorisée dans les réglages.
+     */
+    suspend fun resolveSource(
+        settings: AppSettings,
+        http: OkHttpClient,
+        network: Network?,
+        remember: (String) -> Unit,
+    ): WifiCameraSource {
+        val configured = WifiCameraSource.from(settings, http)
+        val firstError = try {
+            configured.list()
+            return configured
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            e
+        }
+        val configuredHost = runCatching { Uri.parse(settings.cameraUrl).host }.getOrNull()
+        for (gw in gateways(network).filter { it != configuredHost }) {
+            val url = "http://$gw"
+            val candidate = WifiCameraSource.from(settings.copy(cameraUrl = url), http)
+            if (runCatching { candidate.list() }.isSuccess) {
+                remember(url)
+                return candidate
+            }
+        }
+        val state = WifiScanner(context).networkReport()
+        val hint = when {
+            state.vpnActive -> WifiScanner.VPN_WARNING
+            state.wifiHasInternet && settings.cameraSsid.isBlank() -> WifiScanner.HOME_WIFI_WARNING
+            else -> "Vérifiez que le téléphone est connecté au Wi-Fi de la caméra, puis lancez Réglages › Diagnostic."
+        }
+        throw IOException("Caméra injoignable (${firstError.message}). $hint", firstError)
     }
 }
 

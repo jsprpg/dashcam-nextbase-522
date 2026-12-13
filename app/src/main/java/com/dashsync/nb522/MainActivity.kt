@@ -27,6 +27,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.dashsync.nb522.ui.login.LoginScreen
 import com.dashsync.nb522.ui.player.PlayerScreen
+import com.dashsync.nb522.ui.settings.DiagnosticScreen
 import com.dashsync.nb522.ui.settings.SettingsScreen
 import com.dashsync.nb522.ui.sync.SyncScreen
 import com.dashsync.nb522.ui.theme.DashSyncTheme
@@ -77,7 +78,8 @@ private fun AppNav() {
         NavHost(nav, startDestination = "sync", modifier = Modifier.padding(padding)) {
             composable("sync") { SyncScreen(onLogin = { nav.navigate("login") }) }
             composable("trips") { TripsScreen(onOpen = { id -> nav.navigate("player/$id") }) }
-            composable("settings") { SettingsScreen(onLogin = { nav.navigate("login") }) }
+            composable("settings") { SettingsScreen(onLogin = { nav.navigate("login") }, onDiagnostic = { nav.navigate("diagnostic") }) }
+            composable("diagnostic") { DiagnosticScreen(onBack = { nav.popBackStack() }) }
             composable("login") { LoginScreen(onDone = { nav.popBackStack() }) }
             composable("player/{tripId}", arguments = listOf(navArgument("tripId") { type = NavType.StringType })) {
                 PlayerScreen(tripId = it.arguments?.getString("tripId").orEmpty(), onBack = { nav.popBackStack() })
